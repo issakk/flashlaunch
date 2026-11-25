@@ -83,9 +83,13 @@ fun HomeScreen(viewModel: AppsViewModel, onClose: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val gridState = rememberLazyGridState()
 
-    // every new keystroke should start from the best match, not from wherever
-    // the previous result set happened to be scrolled to
-    LaunchedEffect(state.query) {
+    // Every new keystroke should start from the best match, not from wherever the
+    // previous result set happened to be scrolled to. The query lands one frame
+    // before the scored list does, and a lazy grid re-anchors on the previous
+    // first-visible item when its data changes — so keying on the query alone
+    // scrolls the *old* list and leaves the new best match above the viewport.
+    // Keying on the results too re-applies the jump once the new list is in.
+    LaunchedEffect(state.query, state.results) {
         gridState.scrollToItem(0)
     }
 
