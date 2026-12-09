@@ -47,8 +47,10 @@ data class UiState(
     val gridColumns: Int = 5,
     val iconScalePercent: Int = 100,
     val keypadPercent: Int = 45,
-    /** Rank the idle grid by launch frequency, decayed by how long ago it was used. */
+    /** Rank the idle grid by launch count: permanent, no recency decay. */
     val sortByUsage: Boolean = true,
+    /** Packages installed less than a few minutes ago: red dot + front of the grid. */
+    val newApps: Set<String> = emptySet(),
     val keyVibration: Boolean = true,
     val lastLaunchedAt: Long = 0L,
     val privilege: PrivilegeStatus = PrivilegeStatus(),
@@ -101,6 +103,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             iconScalePercent = prefs.iconScalePercent,
             keypadPercent = prefs.keypadPercent,
             sortByUsage = prefs.sortByUsage,
+            newApps = prefs.refreshNewApps(cachedApps.map { it.packageName }),
             keyVibration = prefs.keyVibration,
         )
     )
@@ -183,9 +186,17 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     /** Called every time the panel opens: a launcher should not remember the last query. */
     fun onPanelOpened() {
         val hadQuery = _state.value.query.isNotEmpty()
+        // badges expire after a few minutes: drop the ones that timed out
+        val apps = loaded.ifEmpty { _state.value.allApps }
+        val newApps = if (apps.isEmpty()) {
+            _state.value.newApps
+        } else {
+            prefs.refreshNewApps(apps.map { it.packageName })
+        }
+        val badgesChanged = newApps != _state.value.newApps
         // a message queued as the previous panel closed should not pop up later
-        _state.update { it.copy(query = "", message = null) }
-        if (hadQuery) recompute()
+        _state.update { it.copy(query = "", message = null, newApps = newApps) }
+        if (hadQuery || badgesChanged) recompute()
     }
 
     fun onResume() {
@@ -224,6 +235,9 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         val hidden = prefs.effectiveHidden()
         val individual = prefs.hiddenApps()
         val groups = prefs.groups()
+        val newApps = withContext(Dispatchers.IO) {
+            prefs.refreshNewApps(apps.map { it.packageName })
+        }
         val current = _state.value
         val changed = !sameContent(apps, loaded)
 
@@ -232,6 +246,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             current.hidden == hidden &&
             current.individualHidden == individual &&
             current.groups == groups &&
+            current.newApps == newApps &&
             current.showFrozen == prefs.showFrozen
         ) {
             if (current.loading) _state.update { it.copy(loading = false) }
@@ -251,6 +266,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
                 hidden = hidden,
                 individualHidden = individual,
                 groups = groups,
+                newApps = newApps,
             )
         }
         recompute()
@@ -506,13 +522,14 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Rebuilds the cached filtered/sorted list only when its inputs changed. */
-    private fun ensureBase(snapshot: UiState, scores: Map<String, Double>) {
+    private fun ensureBase(snapshot: UiState, counts: Map<String, Int>) {
         val key = BaseKey(
             showFrozen = snapshot.showFrozen,
             hidden = snapshot.hidden,
             loadedVersion = loadedVersion,
             sortByUsage = snapshot.sortByUsage,
             usageVersion = usageVersion,
+            newApps = snapshot.newApps,
         )
         if (key == baseKey) return
         baseKey = key
@@ -521,22 +538,29 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             (snapshot.showFrozen || !entry.isFrozen) &&
                 !snapshot.hidden.contains(entry.packageName)
         }
+        // a fresh install gets the front seat for a few minutes, whatever the sort
+        val newFirst = compareByDescending<AppEntry> { snapshot.newApps.contains(it.packageName) }
         base = if (snapshot.sortByUsage) {
             visible.sortedWith(
-                compareByDescending<AppEntry> { scores[it.packageName] ?: 0.0 }
+                newFirst
+                    .thenByDescending { counts[it.packageName] ?: 0 }
                     .thenBy { it.sortKey }
                     .thenBy { it.label }
             )
         } else {
-            visible.sortedWith(compareBy<AppEntry> { it.sortKey }.thenBy { it.label })
+            visible.sortedWith(
+                newFirst
+                    .thenBy { it.sortKey }
+                    .thenBy { it.label }
+            )
         }
     }
 
     private fun recompute() {
         val snapshot = _state.value
         val query = Matcher.normalize(snapshot.query)
-        val scores = if (snapshot.sortByUsage) prefs.usageScores() else emptyMap()
-        ensureBase(snapshot, scores)
+        val counts = if (snapshot.sortByUsage) prefs.usageCounts() else emptyMap()
+        ensureBase(snapshot, counts)
 
         searchJob?.cancel()
         if (query.isEmpty()) {
@@ -547,7 +571,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         val source = base
         searchJob = viewModelScope.launch {
             // scoring runs off the main thread; a newer keystroke cancels it
-            val found = withContext(Dispatchers.Default) { search(source, query, scores) }
+            val found = withContext(Dispatchers.Default) { search(source, query, counts) }
             _state.update { state ->
                 if (Matcher.normalize(state.query) == query) state.copy(results = found) else state
             }
@@ -557,14 +581,14 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     private fun search(
         source: List<AppEntry>,
         query: String,
-        scores: Map<String, Double>,
+        counts: Map<String, Int>,
     ): List<AppEntry> =
         source.asSequence()
             .map { it to Matcher.score(it, query) }
             .filter { it.second > 0 }
             .sortedWith(
                 compareByDescending<Pair<AppEntry, Int>> { it.second }
-                    .thenByDescending { scores[it.first.packageName] ?: 0.0 }
+                    .thenByDescending { counts[it.first.packageName] ?: 0 }
                     .thenBy { it.first.label }
             )
             .map { it.first }
@@ -622,6 +646,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         val loadedVersion: Int,
         val sortByUsage: Boolean,
         val usageVersion: Int,
+        val newApps: Set<String>,
     )
 
     private companion object {

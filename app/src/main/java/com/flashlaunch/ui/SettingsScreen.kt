@@ -207,7 +207,7 @@ fun SettingsScreen(
             item {
                 SettingSwitch(
                     title = "按使用情况排序",
-                    subtitle = "常用且最近用过的排前面（7 天半衰期）；搜索结果同分时也会优先",
+                    subtitle = "按启动次数排，永久累计不衰减；搜索结果同分时也会优先",
                     checked = state.sortByUsage,
                     onCheckedChange = viewModel::setSortByUsage,
                 )

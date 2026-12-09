@@ -7,6 +7,7 @@ import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -148,6 +149,7 @@ fun HomeScreen(viewModel: AppsViewModel, onClose: () -> Unit) {
                                     apps = state.results,
                                     columns = state.gridColumns,
                                     iconScale = state.iconScalePercent,
+                                    newApps = state.newApps,
                                     gridState = gridState,
                                     onClick = viewModel::openApp,
                                     onLongClick = { sheetApp = it },
@@ -427,6 +429,7 @@ private fun AppGrid(
     apps: List<AppEntry>,
     columns: Int,
     iconScale: Int,
+    newApps: Set<String>,
     gridState: LazyGridState,
     onClick: (AppEntry) -> Unit,
     onLongClick: (AppEntry) -> Unit,
@@ -459,7 +462,13 @@ private fun AppGrid(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(items = apps, key = { it.packageName }) { entry ->
-                AppGridItem(entry, iconSize, onClick, onLongClick)
+                AppGridItem(
+                    entry = entry,
+                    iconSize = iconSize,
+                    isNew = entry.packageName in newApps,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
             }
         }
     }
@@ -470,6 +479,7 @@ private fun AppGrid(
 private fun AppGridItem(
     entry: AppEntry,
     iconSize: Dp,
+    isNew: Boolean,
     onClick: (AppEntry) -> Unit,
     onLongClick: (AppEntry) -> Unit,
 ) {
@@ -486,6 +496,17 @@ private fun AppGridItem(
     ) {
         Box {
             AppIcon(entry = entry, size = iconSize)
+            if (isNew) {
+                // freshly installed: a red dot for a few minutes (see Prefs.NEW_APP_WINDOW_MS)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE53935))
+                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                )
+            }
             if (entry.isFrozen) {
                 Box(
                     modifier = Modifier

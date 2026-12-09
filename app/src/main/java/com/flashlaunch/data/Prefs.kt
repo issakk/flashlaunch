@@ -107,11 +107,8 @@ class Prefs(context: Context) {
         return out
     }
 
-    /** Restart-frequency weight per package, already decayed by how long ago it was used. */
-    fun usageScores(): Map<String, Double> {
-        val now = System.currentTimeMillis()
-        return usage().mapValues { (_, stats) -> stats.score(now) }
-    }
+    /** Launch count per package. Permanent: no recency window, no decay. */
+    fun usageCounts(): Map<String, Int> = usage().mapValues { (_, stats) -> stats.count }
 
     fun recordLaunch(packageName: String) {
         val stats = HashMap(usage())
@@ -128,6 +125,68 @@ class Prefs(context: Context) {
 
     fun clearLaunchCounts() {
         sp.edit().remove(KEY_USAGE).apply()
+    }
+
+    // ---- newly installed apps ----
+
+    /** package -> first time this launcher listed it; drives the "new" badge. */
+    @Volatile
+    private var seenCache: Map<String, Long> = emptyMap()
+
+    @Volatile
+    private var seenCacheRaw: String? = null
+
+    private fun seenApps(): Map<String, Long> {
+        val raw = sp.getString(KEY_SEEN, "") ?: ""
+        if (raw == seenCacheRaw) return seenCache
+        val out = HashMap<String, Long>()
+        for (part in raw.split(';')) {
+            if (part.isEmpty()) continue
+            // package names cannot contain '=', so the fields are unambiguous
+            val fields = part.split('=', limit = 2)
+            if (fields.size < 2) continue
+            out[fields[0]] = fields[1].toLongOrNull() ?: 0L
+        }
+        seenCacheRaw = raw
+        seenCache = out
+        return out
+    }
+
+    /**
+     * Records packages this launcher has never listed before and returns the
+     * ones that appeared within [NEW_APP_WINDOW_MS]. Entries for uninstalled
+     * packages are dropped, so a reinstall counts as new again. On the very
+     * first run every package is treated as old instead of painting the whole
+     * grid red.
+     */
+    fun refreshNewApps(
+        packages: Collection<String>,
+        now: Long = System.currentTimeMillis(),
+    ): Set<String> {
+        // an empty list is a failed scan, not an empty device: keep what we know
+        if (packages.isEmpty()) return emptySet()
+        val previous = seenApps()
+        val firstRun = previous.isEmpty() && !sp.contains(KEY_SEEN)
+        val next = HashMap<String, Long>(packages.size)
+        for (pkg in packages) {
+            val seenAt = previous[pkg]
+            next[pkg] = when {
+                seenAt != null -> seenAt
+                firstRun -> 0L
+                else -> now
+            }
+        }
+        if (next != previous) {
+            sp.edit().putString(
+                KEY_SEEN,
+                next.entries.joinToString(";") { "${it.key}=${it.value}" },
+            ).apply()
+        }
+        val fresh = HashSet<String>()
+        for ((pkg, seenAt) in next) {
+            if (seenAt > 0L && now - seenAt < NEW_APP_WINDOW_MS) fresh.add(pkg)
+        }
+        return fresh
     }
 
     fun clearHidden() {
@@ -194,5 +253,9 @@ class Prefs(context: Context) {
         private const val KEY_SORT_BY_USAGE = "sort_by_usage"
         private const val KEY_USAGE = "launch_counts"
         private const val MAX_LAUNCH_COUNT = 9999
+        private const val KEY_SEEN = "seen_apps"
+
+        /** How long a freshly installed app keeps its badge and its front seat. */
+        const val NEW_APP_WINDOW_MS = 10L * 60 * 1000
     }
 }
