@@ -63,6 +63,8 @@ data class UiState(
     val updateChecking: Boolean = false,
     /** A newer release, kept until the dialog is dismissed or installed. */
     val updateRelease: Release? = null,
+    /** One-line check result ("已是最新" / 失败原因), shown as a small dialog. */
+    val updateNotice: String? = null,
     /** Download progress 0..100, or null when nothing is downloading. */
     val updateProgress: Int? = null,
     val privilege: PrivilegeStatus = PrivilegeStatus(),
@@ -391,7 +393,8 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
                 UpdateCheck.UpToDate -> _state.update {
                     it.copy(
                         updateChecking = false,
-                        message = "已是最新版本 ${BuildConfig.VERSION_NAME}",
+                        updateNotice = "已是最新版本 ${BuildConfig.VERSION_NAME}" +
+                            "（${BuildConfig.VERSION_CODE}）",
                     )
                 }
 
@@ -400,7 +403,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 is UpdateCheck.Failed -> _state.update {
-                    it.copy(updateChecking = false, message = result.reason)
+                    it.copy(updateChecking = false, updateNotice = "检查失败：${result.reason}")
                 }
             }
         }
@@ -409,6 +412,10 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissUpdate() {
         if (_state.value.updateProgress != null) return
         _state.update { it.copy(updateRelease = null) }
+    }
+
+    fun clearUpdateNotice() {
+        _state.update { it.copy(updateNotice = null) }
     }
 
     /** Downloads the announced APK, then hands it to the system installer. */

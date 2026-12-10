@@ -97,7 +97,7 @@ Actions 每次构建产出两个包，**都已签名、都能直接装**：
   拿最新 Release 的 tag 与 `BuildConfig.VERSION_CODE` 比大小；有新版就下载 `app-release.apk`
   交给系统安装器。API 被限流（共享 IP 常见）时退回读 `releases/latest` 的 302 Location
   取 tag，安装包走 `releases/latest/download/app-release.apk`，只是没有更新说明。
-  检查是手动的，不后台联网、不上报任何东西。
+  检查是手动的，不后台联网、不上报任何东西。没有新版或检查失败时会弹窗说明，不会静默。
 - CI：每次 push 到 `main` 构建成功后自动发 Release，**tag 就是 versionCode**（`v17`），
   标题是 `v0.10.0`，附 `app-release.apk`；同一 versionCode 重复构建会覆盖已有 Release 的 APK。
   所以「发新版」的动作就是提 `versionCode` / `versionName`。

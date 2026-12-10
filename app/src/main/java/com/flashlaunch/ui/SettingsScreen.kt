@@ -276,6 +276,18 @@ fun SettingsScreen(
             onDismiss = viewModel::dismissUpdate,
         )
     }
+
+    val notice = state.updateNotice
+    if (notice != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::clearUpdateNotice,
+            title = { Text("检查更新") },
+            text = { Text(notice) },
+            confirmButton = {
+                TextButton(onClick = viewModel::clearUpdateNotice) { Text("知道了") }
+            },
+        )
+    }
 }
 
 @Composable

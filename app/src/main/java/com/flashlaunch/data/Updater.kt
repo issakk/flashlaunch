@@ -53,13 +53,19 @@ object Updater {
     private fun fetchLatest(): UpdateCheck = try {
         apiLatest()
     } catch (t: Throwable) {
-        // The unauthenticated API is rate limited per IP; shared addresses run
-        // into 403s. The release page redirect answers the same question with
-        // no quota, only without the release notes.
-        try {
-            redirectLatest()
-        } catch (ignored: Throwable) {
+        // Only a rate-limited API (403/429) is worth the second try; a dead
+        // network would fail the same way again, just later.
+        val limited = t.message.orEmpty().let {
+            it.startsWith("HTTP 403") || it.startsWith("HTTP 429")
+        }
+        if (!limited) {
             UpdateCheck.Failed(describe(t))
+        } else {
+            try {
+                redirectLatest()
+            } catch (ignored: Throwable) {
+                UpdateCheck.Failed(describe(t))
+            }
         }
     }
 
