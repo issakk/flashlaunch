@@ -181,12 +181,26 @@ object Updater {
     }
 
     /**
-     * Hands the APK to the system installer. Returns false when the user still
-     * has to allow installing unknown apps; that settings page is opened for
-     * them, and the install can be retried afterwards.
+     * Hands the APK to the system's package-installer intent. Whatever handles
+     * that intent wins: the stock installer, a locked third-party installer
+     * (InstallerX / InstallerX Revived), or the user's pick from the chooser.
+     *
+     * Deliberately no `canRequestPackageInstalls()` gate: a privileged
+     * installer does its own install and never needs this app to hold that
+     * permission. The stock installer asks for it itself when it is the one
+     * receiving the file.
      */
     fun install(context: Context, apk: File): Boolean {
-        if (!context.packageManager.canRequestPackageInstalls()) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
+        val installed = runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.isSuccess
+        if (!installed) {
+            // Nothing on the device can take an APK: at least surface the switch.
             runCatching {
                 context.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
@@ -194,16 +208,8 @@ object Updater {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
-            return false
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
-        return runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }.isSuccess
+        return installed
     }
 
     private fun httpGet(url: String, accept: String): String {

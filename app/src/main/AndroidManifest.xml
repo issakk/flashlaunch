@@ -7,7 +7,7 @@
 
     <!-- Only used by an explicit 检查更新 tap: the app has no other network code. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Hand the downloaded APK to the system installer. -->
+    <!-- Hand the downloaded APK to the device's package installer (system or third-party). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application

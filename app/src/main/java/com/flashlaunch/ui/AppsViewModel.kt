@@ -450,7 +450,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 // keep the dialog: the cached APK is reused on the next tap
                 _state.update {
-                    it.copy(message = "请允许本应用安装未知应用，然后重新点『下载并安装』")
+                    it.copy(message = "没有能打开安装包的安装器，已跳到系统设置")
                 }
             }
         }
