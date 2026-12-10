@@ -655,7 +655,6 @@ private fun AppActions(
         )
         ActionRow(
             title = "重置启动次数",
-            trailing = "只清这一个",
             enabled = launchCount > 0,
             onClick = onResetUsage,
         )
