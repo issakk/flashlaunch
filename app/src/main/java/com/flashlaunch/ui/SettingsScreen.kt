@@ -7,14 +7,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -28,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flashlaunch.BuildConfig
 import com.flashlaunch.data.Prefs
+import com.flashlaunch.data.Release
 import com.flashlaunch.system.PrivilegeStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -242,10 +250,84 @@ fun SettingsScreen(
 
             item { SectionTitle("关于") }
             item {
-                HintRow("闪启 FlashLaunch · 本地极速应用启动器\n不联网、不上传，所有数据保存在本机。")
+                SettingRow(
+                    title = "检查更新",
+                    subtitle = "当前 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）" +
+                        " · 只在你点检查时访问 GitHub",
+                    action = if (state.updateChecking) "检查中…" else "检查",
+                    onAction = viewModel::checkUpdate,
+                )
+            }
+            item {
+                HintRow(
+                    "闪启 FlashLaunch · 本地极速应用启动器\n" +
+                        "应用列表与使用记录全部留在本机；只有「检查更新」会访问 GitHub。"
+                )
             }
         }
     }
+
+    val release = state.updateRelease
+    if (release != null) {
+        UpdateDialog(
+            release = release,
+            progress = state.updateProgress,
+            onInstall = viewModel::downloadUpdate,
+            onDismiss = viewModel::dismissUpdate,
+        )
+    }
+}
+
+@Composable
+private fun UpdateDialog(
+    release: Release,
+    progress: Int?,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val percent = progress
+    AlertDialog(
+        // a running download must finish (or fail) before the dialog closes
+        onDismissRequest = { if (percent == null) onDismiss() },
+        title = { Text("发现新版本 ${release.title}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = release.notes.ifBlank { "这个版本没有写更新说明。" },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (percent != null) {
+                    Spacer(Modifier.height(16.dp))
+                    LinearProgressIndicator(
+                        progress = { percent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (percent >= 100) {
+                            "下载完成，正在打开安装程序…"
+                        } else {
+                            "正在下载 $percent%"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = percent == null, onClick = onInstall) {
+                Text(if (percent == null) "下载并安装" else "下载中…")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = percent == null, onClick = onDismiss) { Text("稍后") }
+        },
+    )
 }
 
 @Composable

@@ -14,12 +14,14 @@ android {
         applicationId = "com.flashlaunch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.9.0"
+        versionCode = 17
+        versionName = "0.10.0"
     }
 
     buildFeatures {
         compose = true
+        // Updater reads VERSION_CODE / VERSION_NAME from BuildConfig
+        buildConfig = true
     }
     // A checked-in self-signed key so every CI build is installable and
     // upgradeable. It is not a secret: anyone can rebuild with it.

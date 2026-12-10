@@ -11,11 +11,15 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.flashlaunch.BuildConfig
 import com.flashlaunch.data.AppEntry
 import com.flashlaunch.data.AppGroup
 import com.flashlaunch.data.AppRepository
 import com.flashlaunch.data.AppSnapshot
 import com.flashlaunch.data.Prefs
+import com.flashlaunch.data.Release
+import com.flashlaunch.data.UpdateCheck
+import com.flashlaunch.data.Updater
 import com.flashlaunch.search.Matcher
 import com.flashlaunch.system.PrivilegeMode
 import com.flashlaunch.system.PrivilegeStatus
@@ -55,6 +59,12 @@ data class UiState(
     val newApps: Set<String> = emptySet(),
     val keyVibration: Boolean = true,
     val lastLaunchedAt: Long = 0L,
+    /** GitHub release check: only runs when the user taps 检查更新. */
+    val updateChecking: Boolean = false,
+    /** A newer release, kept until the dialog is dismissed or installed. */
+    val updateRelease: Release? = null,
+    /** Download progress 0..100, or null when nothing is downloading. */
+    val updateProgress: Int? = null,
     val privilege: PrivilegeStatus = PrivilegeStatus(),
     val message: String? = null,
 ) {
@@ -369,6 +379,74 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeyVibration(value: Boolean) {
         prefs.keyVibration = value
         _state.update { it.copy(keyVibration = value) }
+    }
+
+    // ---- update check (GitHub releases) ----
+
+    fun checkUpdate() {
+        if (_state.value.updateChecking) return
+        _state.update { it.copy(updateChecking = true) }
+        viewModelScope.launch {
+            when (val result = Updater.check()) {
+                UpdateCheck.UpToDate -> _state.update {
+                    it.copy(
+                        updateChecking = false,
+                        message = "已是最新版本 ${BuildConfig.VERSION_NAME}",
+                    )
+                }
+
+                is UpdateCheck.Available -> _state.update {
+                    it.copy(updateChecking = false, updateRelease = result.release)
+                }
+
+                is UpdateCheck.Failed -> _state.update {
+                    it.copy(updateChecking = false, message = result.reason)
+                }
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        if (_state.value.updateProgress != null) return
+        _state.update { it.copy(updateRelease = null) }
+    }
+
+    /** Downloads the announced APK, then hands it to the system installer. */
+    fun downloadUpdate() {
+        val release = _state.value.updateRelease ?: return
+        if (_state.value.updateProgress != null) return
+        _state.update { it.copy(updateProgress = 0) }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val apk = try {
+                Updater.download(app, release) { percent ->
+                    _state.update { it.copy(updateProgress = percent) }
+                }
+            } catch (t: Throwable) {
+                _state.update {
+                    it.copy(
+                        updateProgress = null,
+                        message = "下载失败：${t.message ?: "未知错误"}",
+                    )
+                }
+                return@launch
+            }
+            _state.update { it.copy(updateProgress = null) }
+            val started = Updater.install(app, apk)
+            if (started) {
+                _state.update {
+                    it.copy(
+                        updateRelease = null,
+                        message = "已下载 ${release.title}，按系统提示完成安装",
+                    )
+                }
+            } else {
+                // keep the dialog: the cached APK is reused on the next tap
+                _state.update {
+                    it.copy(message = "请允许本应用安装未知应用，然后重新点『下载并安装』")
+                }
+            }
+        }
     }
 
     fun consumeLaunchSignal() {

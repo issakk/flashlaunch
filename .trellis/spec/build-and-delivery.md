@@ -13,3 +13,7 @@
 - `app-debug.apk`（`com.flashlaunch.debug`）与 `app-release.apk`（`com.flashlaunch`），
   均用仓库自带 `app/keystore/flashlaunch.p12` 签名，可覆盖升级。
 - 版本号在 `app/build.gradle.kts`：feature 提 minor、fix/perf 提 patch，并各加 1 个 versionCode。
+- push 到 `main` 构建成功后，CI 自动发布 GitHub Release：**tag = `v<versionCode>`**、标题 `v<versionName>`、
+  附 `app-release.apk`；同一 versionCode 重复构建就 `gh release upload --clobber` 覆盖。
+- 应用内「检查更新」（设置页）读 `releases/latest`，用 tag 里的 versionCode 与 `BuildConfig.VERSION_CODE`
+  比较；下载后用 `FileProvider` 交给系统安装器。检查是手动的，是应用里唯一的联网行为。

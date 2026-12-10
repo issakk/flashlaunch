@@ -1,7 +1,7 @@
 # 闪启 · FlashLaunch
 
 极速应用启动器：**T9 九宫格 / 全拼 / 拼音首字母 / 智能子序列** 搜索本机应用，一点即开。
-纯本地运行，不联网、不上传。
+纯本地存储，不上传任何数据；只有你手动点「检查更新」时才会访问 GitHub。
 
 ## 功能
 
@@ -16,6 +16,7 @@
 | 冻结应用 | 长按 → 冻结 / 解冻（Shizuku 或 Root）；冻结的应用点击后自动解冻再打开 |
 | 排序 | 空查询默认按**启动次数**排（永久累计、不衰减，可关，关了按拼音），查询时按匹配分数排 |
 | 启动次数 | 长按应用，菜单顶部显示「已启动 N 次」（没启动过显示「还没启动过」）；同一菜单可「重置启动次数」，只清这一个应用 |
+| 检查更新 | 设置 →「检查更新」读取 GitHub 最新 Release，有新版直接下载 APK 并交给系统安装；不自动检查、不上传任何信息 |
 | 新装提醒 | 新装应用右上角红点并临时置顶，10 分钟后自动回归正常排序 |
 | 固定网格 | 空查询和检索中都是同一个图标网格，不切换成列表 |
 | 排列设置 | 每行 3~8 列；图标大小 70%~150% 单独可调（按格子宽度自动封顶）；键盘高度占面板 35%~80% |
@@ -30,6 +31,7 @@
 6. 打到一半按 `➤` 直接打开第一个匹配项，不用再瞄准图标
 7. 每敲一个键，结果网格自动回到顶部，永远从最匹配的开始
 8. 长按任意图标 → 顶部显示启动次数；菜单底部可单独重置这个应用的次数（不影响其他应用）
+9. 设置页底部「检查更新」→ 有新版本时下载并调用系统安装器（首次需允许安装未知应用）
 
 ## 搜索算法
 
@@ -89,13 +91,26 @@ Actions 每次构建产出两个包，**都已签名、都能直接装**：
 所以每次构建的签名一致，可以直接覆盖升级。CI 里有 `apksigner verify` 兜底，
 万一签名丢了会直接红。
 
+## 更新
+
+- 应用内：设置 →「检查更新」。请求 `https://api.github.com/repos/issakk/flashlaunch/releases/latest`，
+  拿最新 Release 的 tag 与 `BuildConfig.VERSION_CODE` 比大小；有新版就下载 `app-release.apk`
+  交给系统安装器。API 被限流（共享 IP 常见）时退回读 `releases/latest` 的 302 Location
+  取 tag，安装包走 `releases/latest/download/app-release.apk`，只是没有更新说明。
+  检查是手动的，不后台联网、不上报任何东西。
+- CI：每次 push 到 `main` 构建成功后自动发 Release，**tag 就是 versionCode**（`v17`），
+  标题是 `v0.10.0`，附 `app-release.apk`；同一 versionCode 重复构建会覆盖已有 Release 的 APK。
+  所以「发新版」的动作就是提 `versionCode` / `versionName`。
+- 首次安装更新需要在系统里允许 `com.flashlaunch` 安装未知应用；未授权时会自动跳到对应设置页。
+
 ## 构建
 
 **本仓库不发本地构建**（本机也不装 Android SDK），所有编译验证都在 GitHub Actions 完成（`.github/workflows/android.yml`）：
 
 - 改完就推：任何改动（代码 / 文档 / 版本号）commit 后直接 push 到 `main`
 - push 到 `main` → 构建 `assembleDebug` + `assembleRelease`
-- 产物在 Actions 运行页面的 Artifacts 里下载
+- 同一个 push 成功后自动发 GitHub Release（tag = versionCode，附 `app-release.apk`），供应用内「检查更新」读取
+- 产物同时在 Actions 运行页面的 Artifacts 里
 - 构建失败时，CI 会把日志尾部作为 **commit comment** 贴回来，方便直接排错
 
 本地不跑 `gradle` / `./gradlew`，推送前只复核 diff 和调用点。
@@ -112,7 +127,7 @@ Actions 每次构建产出两个包，**都已签名、都能直接装**：
 app/src/main/java/com/flashlaunch/
 ├── MainActivity.kt
 ├── FlashLaunchApp.kt   进程级 AppsViewModel 持有者
-├── data/        AppEntry / AppRepository / PinyinDict / Prefs / Usage
+├── data/        AppEntry / AppRepository / PinyinDict / Prefs / Usage / Updater
 ├── search/      Matcher（打分与 T9）
 ├── system/      RootShell（su 桥）
 └── ui/          HomeScreen / SettingsScreen / AppsViewModel / IconCache / Theme

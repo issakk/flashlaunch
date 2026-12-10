@@ -83,6 +83,27 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
 
+      # The in-app 检查更新 reads this release: the tag is the versionCode, so the
+      # app compares numbers instead of parsing versionName strings.
+      - name: Publish GitHub release (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -1)"
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -1)"
+          TAG="v${VERSION_CODE}"
+          TITLE="v${VERSION_NAME}"
+          NOTES="$(git log -1 --pretty=%s)"
+          echo "publishing $TAG ($TITLE): $NOTES"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" app/build/outputs/apk/release/*.apk --clobber
+          else
+            gh release create "$TAG" app/build/outputs/apk/release/*.apk \
+              --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest
+          fi
+
       - name: Publish build log as commit comment (on failure)
         if: failure()
         env:
