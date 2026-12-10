@@ -49,6 +49,8 @@ data class UiState(
     val keypadPercent: Int = 45,
     /** Rank the idle grid by launch count: permanent, no recency decay. */
     val sortByUsage: Boolean = true,
+    /** package -> launch count, so the long-press sheet can show it. */
+    val launchCounts: Map<String, Int> = emptyMap(),
     /** Packages installed less than a few minutes ago: red dot + front of the grid. */
     val newApps: Set<String> = emptySet(),
     val keyVibration: Boolean = true,
@@ -356,6 +358,14 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         recompute()
     }
 
+    /** Forgets one app's launch count; the grid re-sorts without a rescan. */
+    fun resetUsage(entry: AppEntry) {
+        prefs.resetLaunch(entry.packageName)
+        usageVersion++
+        _state.update { it.copy(message = "已重置 ${entry.label} 的启动次数") }
+        recompute()
+    }
+
     fun setKeyVibration(value: Boolean) {
         prefs.keyVibration = value
         _state.update { it.copy(keyVibration = value) }
@@ -559,12 +569,15 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     private fun recompute() {
         val snapshot = _state.value
         val query = Matcher.normalize(snapshot.query)
-        val counts = if (snapshot.sortByUsage) prefs.usageCounts() else emptyMap()
+        // Counts feed both the ordering and the long-press sheet, so read them
+        // even when sorting by name (Prefs parses the stored string once).
+        val launchCounts = prefs.usageCounts()
+        val counts = if (snapshot.sortByUsage) launchCounts else emptyMap()
         ensureBase(snapshot, counts)
 
         searchJob?.cancel()
         if (query.isEmpty()) {
-            _state.update { it.copy(results = base) }
+            _state.update { it.copy(results = base, launchCounts = launchCounts) }
             return
         }
 
@@ -573,7 +586,11 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
             // scoring runs off the main thread; a newer keystroke cancels it
             val found = withContext(Dispatchers.Default) { search(source, query, counts) }
             _state.update { state ->
-                if (Matcher.normalize(state.query) == query) state.copy(results = found) else state
+                if (Matcher.normalize(state.query) == query) {
+                    state.copy(results = found, launchCounts = launchCounts)
+                } else {
+                    state
+                }
             }
         }
     }

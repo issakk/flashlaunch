@@ -117,14 +117,29 @@ class Prefs(context: Context) {
             count = (old.count + 1).coerceAtMost(MAX_LAUNCH_COUNT),
             lastUsedAt = System.currentTimeMillis(),
         )
-        sp.edit().putString(
-            KEY_USAGE,
-            stats.entries.joinToString(";") { "${it.key}=${it.value.count}=${it.value.lastUsedAt}" },
-        ).apply()
+        saveUsage(stats)
+    }
+
+    /** Forgets one app's launch history; every other app keeps its count. */
+    fun resetLaunch(packageName: String) {
+        val stats = usage()
+        if (!stats.containsKey(packageName)) return
+        saveUsage(stats - packageName)
     }
 
     fun clearLaunchCounts() {
         sp.edit().remove(KEY_USAGE).apply()
+    }
+
+    private fun saveUsage(stats: Map<String, Usage>) {
+        if (stats.isEmpty()) {
+            sp.edit().remove(KEY_USAGE).apply()
+            return
+        }
+        sp.edit().putString(
+            KEY_USAGE,
+            stats.entries.joinToString(";") { "${it.key}=${it.value.count}=${it.value.lastUsedAt}" },
+        ).apply()
     }
 
     // ---- newly installed apps ----

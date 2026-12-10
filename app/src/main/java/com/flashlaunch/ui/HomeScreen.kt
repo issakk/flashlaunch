@@ -182,6 +182,7 @@ fun HomeScreen(viewModel: AppsViewModel, onClose: () -> Unit) {
         ) {
             AppActions(
                 entry = current,
+                launchCount = state.launchCounts[current.packageName] ?: 0,
                 hidden = state.hidden.contains(current.packageName),
                 canFreeze = state.canFreeze,
                 onOpen = {
@@ -199,6 +200,10 @@ fun HomeScreen(viewModel: AppsViewModel, onClose: () -> Unit) {
                 onToggleFrozen = {
                     sheetApp = null
                     viewModel.setFrozen(current, !current.isFrozen)
+                },
+                onResetUsage = {
+                    sheetApp = null
+                    viewModel.resetUsage(current)
                 },
             )
         }
@@ -594,12 +599,14 @@ private fun LetterTile(entry: AppEntry, size: Dp, modifier: Modifier = Modifier)
 @Composable
 private fun AppActions(
     entry: AppEntry,
+    launchCount: Int,
     hidden: Boolean,
     canFreeze: Boolean,
     onOpen: () -> Unit,
     onAppInfo: () -> Unit,
     onToggleHidden: () -> Unit,
     onToggleFrozen: () -> Unit,
+    onResetUsage: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -626,6 +633,12 @@ private fun AppActions(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Text(
+                    text = if (launchCount > 0) "已启动 $launchCount 次" else "还没启动过",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
             }
         }
 
@@ -639,6 +652,12 @@ private fun AppActions(
             trailing = if (canFreeze) null else "需要 Root / Shizuku",
             enabled = canFreeze,
             onClick = onToggleFrozen,
+        )
+        ActionRow(
+            title = "重置启动次数",
+            trailing = "只清这一个",
+            enabled = launchCount > 0,
+            onClick = onResetUsage,
         )
     }
 }
