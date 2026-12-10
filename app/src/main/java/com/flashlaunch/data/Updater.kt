@@ -89,8 +89,9 @@ object Updater {
             if (code !in 300..399) throw IOException("HTTP $code")
             val location = conn.getHeaderField("Location").orEmpty()
             val tag = location.substringAfterLast("/releases/tag/", "")
+            if (tag.isEmpty()) return UpdateCheck.Failed("还没有发布过版本")
             val remote = tag.trimStart('v', 'V').toIntOrNull()
-                ?: return UpdateCheck.Failed("认不出发布版本号：$location")
+                ?: return UpdateCheck.Failed("认不出发布版本号：$tag")
             if (remote <= BuildConfig.VERSION_CODE) return UpdateCheck.UpToDate
             return UpdateCheck.Available(
                 Release(
