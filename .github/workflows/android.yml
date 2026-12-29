@@ -129,3 +129,249 @@ jobs:
             echo '```'
           } > comment.md
           gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@comment.md || true
+
+  # Lightweight UI smoke test: install the debug APK in tinydroid (a Wine-like
+  # Android 11 compatibility layer; no KVM, no full emulator) and drive it with
+  # adb: launch -> open settings -> T9 digit search -> clear -> check logcat.
+  # The release tarball ships the Android 11 image, so CI only downloads it and
+  # caches the unpacked directory.
+  ui-smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TINYDROID_VERSION: 0.11.4
+      TINYDROID_SERIAL: localhost:5555
+    steps:
+      - name: Download debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: flashlaunch-debug
+          path: apk
+
+      - name: Cache tinydroid
+        id: tinydroid-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tinydroid-linux-x86_64
+          key: tinydroid-v${{ env.TINYDROID_VERSION }}-linux-x86_64
+
+      - name: Install tinydroid
+        if: steps.tinydroid-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          V="$TINYDROID_VERSION"
+          BASE="https://github.com/zhinea/tinydroid/releases/download/v$V"
+          mkdir -p /tmp/tinydroid-dl
+          curl -fsSL --retry 3 -o "/tmp/tinydroid-dl/tinydroid-v$V-linux-x86_64.tar.xz" \
+            "$BASE/tinydroid-v$V-linux-x86_64.tar.xz"
+          curl -fsSL --retry 3 -o /tmp/tinydroid-dl/SHA256SUMS "$BASE/SHA256SUMS"
+          (cd /tmp/tinydroid-dl && grep -F "tinydroid-v$V-linux-x86_64.tar.xz" SHA256SUMS | sha256sum -c -)
+          tar -xf "/tmp/tinydroid-dl/tinydroid-v$V-linux-x86_64.tar.xz" -C "$HOME"
+          test -x "$HOME/tinydroid-linux-x86_64/tinydroid"
+          test -d "$HOME/tinydroid-linux-x86_64/image"
+          du -sh "$HOME/tinydroid-linux-x86_64"
+
+      - name: Run UI smoke test in tinydroid
+        run: |
+          set -uo pipefail
+          export PATH="${ANDROID_HOME:-/usr/local/lib/android/sdk}/platform-tools:$PATH"
+          if ! command -v adb >/dev/null 2>&1; then
+            sudo apt-get update -q && sudo apt-get install -yq adb
+          fi
+          adb version
+
+          OUT="$GITHUB_WORKSPACE/smoke"
+          mkdir -p "$OUT"
+          SERIAL="$TINYDROID_SERIAL"
+          FAILED=0
+
+          log() { echo "$@" | tee -a "$OUT/smoke.log"; }
+          pass() { log "PASS: $1"; }
+          fail() { log "FAIL: $1"; FAILED=1; }
+
+          cat > "$OUT/tap.py" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          path, pattern = sys.argv[1], re.compile(sys.argv[2])
+          try:
+              root = ET.parse(path).getroot()
+          except Exception:
+              sys.exit(1)
+          for node in root.iter('node'):
+              hay = (node.get('text') or '') + '\n' + (node.get('content-desc') or '')
+              if pattern.search(hay):
+                  m = re.match(r'\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', node.get('bounds') or '')
+                  if m:
+                      x1, y1, x2, y2 = map(int, m.groups())
+                      print(f'{(x1 + x2) // 2} {(y1 + y2) // 2}')
+                      sys.exit(0)
+          sys.exit(1)
+          PY
+
+          dump_ui() {
+            adb -s "$SERIAL" shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+            adb -s "$SERIAL" shell cat /sdcard/window.xml 2>/dev/null | tr -d '\r' > "$1" || true
+          }
+
+          wait_for_ui() { # file regex seconds
+            local deadline=$(( $(date +%s) + $3 ))
+            while [ "$(date +%s)" -lt "$deadline" ]; do
+              dump_ui "$1"
+              if grep -qE -- "$2" "$1" 2>/dev/null; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+
+          shot() {
+            adb -s "$SERIAL" shell screencap -p "/sdcard/$1.png" >/dev/null 2>&1 || true
+            adb -s "$SERIAL" pull "/sdcard/$1.png" "$OUT/$1.png" >/dev/null 2>&1 || true
+          }
+
+          tap_text() { # xml regex
+            local xy
+            xy=$(python3 "$OUT/tap.py" "$1" "$2") || return 1
+            log "tap '$2' at $xy"
+            adb -s "$SERIAL" shell input tap $xy 2>&1 | tee -a "$OUT/smoke.log"
+          }
+
+          cd "$HOME/tinydroid-linux-x86_64"
+          ./tinydroid --serve 18080 --net --adb --no-stats --data "$OUT/data" > "$OUT/tinydroid.log" 2>&1 &
+          TINY_PID=$!
+          echo "$TINY_PID" > "$OUT/tinydroid.pid"
+
+          adb start-server >/dev/null 2>&1 || true
+          adb connect "$SERIAL" >/dev/null 2>&1 || true
+          ready=0
+          for i in $(seq 1 90); do
+            state=$(adb -s "$SERIAL" get-state 2>/dev/null || true)
+            if [ "$state" = "device" ]; then ready=1; break; fi
+            if ! kill -0 "$TINY_PID" 2>/dev/null; then log "tinydroid exited early"; break; fi
+            sleep 2
+          done
+          if [ "$ready" != 1 ]; then
+            fail "tinydroid adb device came online"
+            adb connect "$SERIAL" 2>&1 | tee -a "$OUT/smoke.log" || true
+            tail -60 "$OUT/tinydroid.log" | tee -a "$OUT/smoke.log" || true
+            exit 1
+          fi
+          log "device online: sdk=$(adb -s "$SERIAL" shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r')"
+
+          APK=$(ls "$GITHUB_WORKSPACE"/apk/*.apk 2>/dev/null | head -1)
+          if [ -z "$APK" ]; then
+            fail "debug APK artifact present"
+            exit 1
+          fi
+          adb -s "$SERIAL" install -r "$APK" > "$OUT/install.log" 2>&1 || true
+          cat "$OUT/install.log" >> "$OUT/smoke.log"
+          if grep -q "Success" "$OUT/install.log"; then pass "install debug APK"; else fail "install debug APK"; fi
+
+          adb -s "$SERIAL" shell am start -n com.flashlaunch.debug/com.flashlaunch.MainActivity > "$OUT/launch.log" 2>&1 || true
+          cat "$OUT/launch.log" >> "$OUT/smoke.log"
+          if grep -qi "Error" "$OUT/launch.log"; then fail "launch MainActivity"; else pass "launch MainActivity"; fi
+
+          if wait_for_ui "$OUT/home.xml" '长按管理|没有可显示的应用' 90; then
+            pass "home UI rendered"
+          else
+            fail "home UI rendered"
+            shot home
+            adb -s "$SERIAL" logcat -d > "$OUT/logcat.txt" 2>&1 || true
+            exit 1
+          fi
+          shot home
+
+          if grep -qE '⚙|设置' "$OUT/home.xml"; then pass "keypad settings key present"; else fail "keypad settings key present"; fi
+
+          if tap_text "$OUT/home.xml" '⚙|设置'; then
+            if wait_for_ui "$OUT/settings.xml" '启动面板高度' 30; then
+              pass "settings screen opens"
+              if grep -qF '每行图标数' "$OUT/settings.xml"; then pass "settings rows visible"; else fail "settings rows visible"; fi
+              shot settings
+              if tap_text "$OUT/settings.xml" '返回'; then
+                if wait_for_ui "$OUT/home2.xml" '长按管理|没有可显示的应用' 30; then pass "back returns home"; else fail "back returns home"; fi
+              else
+                fail "tap settings back button"
+              fi
+            else
+              fail "settings screen opens"
+            fi
+          else
+            fail "tap settings key"
+          fi
+
+          if tap_text "$OUT/home2.xml" 'WXYZ'; then
+            if wait_for_ui "$OUT/search.xml" '个匹配|没有匹配' 30; then
+              pass "T9 digit 9 filters list"
+              shot search
+              if tap_text "$OUT/search.xml" '清空'; then
+                if wait_for_ui "$OUT/home3.xml" '个应用|没有可显示的应用' 30; then pass "clear restores list"; else fail "clear restores list"; fi
+              else
+                fail "tap clear key"
+              fi
+            else
+              fail "T9 digit 9 filters list"
+            fi
+          else
+            fail "tap digit 9 key"
+          fi
+
+          sleep 3
+          adb -s "$SERIAL" logcat -d > "$OUT/logcat.txt" 2>&1 || true
+          if grep -q "FATAL EXCEPTION" "$OUT/logcat.txt"; then
+            fail "no FATAL EXCEPTION in logcat"
+            grep -A 15 "FATAL EXCEPTION" "$OUT/logcat.txt" | tee -a "$OUT/smoke.log" || true
+          else
+            pass "no FATAL EXCEPTION in logcat"
+          fi
+
+          if [ "$FAILED" != 0 ]; then
+            log "SMOKE FAILED"
+            exit 1
+          fi
+          log "SMOKE PASSED"
+
+      - name: Stop tinydroid
+        if: always()
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/smoke/tinydroid.pid" ]; then
+            kill "$(cat "$GITHUB_WORKSPACE/smoke/tinydroid.pid")" 2>/dev/null || true
+          fi
+          pkill -f 'tinydroid-linux-x86_64/tinydroid' 2>/dev/null || true
+
+      - name: Upload smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinydroid-smoke
+          path: smoke
+          if-no-files-found: warn
+
+      - name: Publish smoke failure as commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          {
+            echo "### UI smoke failed: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo ""
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo ""
+            echo "#### Smoke log"
+            echo '```'
+            tail -c 2000 smoke/smoke.log 2>/dev/null || echo "(no smoke.log)"
+            echo '```'
+            echo "#### tinydroid log"
+            echo '```'
+            tail -c 1200 smoke/tinydroid.log 2>/dev/null || echo "(no tinydroid.log)"
+            echo '```'
+            echo "#### UI dump texts"
+            echo '```'
+            (grep -oE 'text="[^"]*"|content-desc="[^"]*"' smoke/home.xml 2>/dev/null || true) | head -50
+            echo '```'
+            echo "#### Logcat fatal"
+            echo '```'
+            grep -A 15 "FATAL EXCEPTION" smoke/logcat.txt 2>/dev/null | head -60 || true
+            echo '```'
+          } > smoke-comment.md
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@smoke-comment.md || true

@@ -116,6 +116,9 @@ Actions 每次构建产出两个包，**都已签名、都能直接装**：
 - 同一个 push 成功后自动发 GitHub Release（tag = versionCode，附 `app-release.apk`），供应用内「检查更新」读取
 - 产物同时在 Actions 运行页面的 Artifacts 里
 - 构建失败时，CI 会把日志尾部作为 **commit comment** 贴回来，方便直接排错
+- 同一 workflow 里的 `ui-smoke` job 会把 debug APK 装进 tinydroid（轻量 Android 11 兼容层，不需要 KVM/模拟器），
+  用 adb 跑启动 → 设置页 → T9 搜索 → 清空的冒烟检查；截图、UI dump、logcat 上传为 `tinydroid-smoke` artifact，
+  失败同样贴 commit comment
 
 本地不跑 `gradle` / `./gradlew`，推送前只复核 diff 和调用点。
 
