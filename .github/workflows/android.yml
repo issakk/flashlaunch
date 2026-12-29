@@ -192,7 +192,7 @@ jobs:
 
           cat > "$OUT/tap.py" <<'PY'
           import re, sys, xml.etree.ElementTree as ET
-          path, pattern = sys.argv[1], re.compile(sys.argv[2])
+          path, pattern = sys.argv[1], re.compile(sys.argv[2], re.M)
           try:
               root = ET.parse(path).getroot()
           except Exception:
@@ -280,14 +280,14 @@ jobs:
           fi
           shot home
 
-          if grep -qE '⚙|设置' "$OUT/home.xml"; then pass "keypad settings key present"; else fail "keypad settings key present"; fi
+          if grep -qF '⚙' "$OUT/home.xml"; then pass "keypad settings key present"; else fail "keypad settings key present"; fi
 
-          if tap_text "$OUT/home.xml" '⚙|设置'; then
+          if tap_text "$OUT/home.xml" '^⚙$'; then
             if wait_for_ui "$OUT/settings.xml" '启动面板高度' 30; then
               pass "settings screen opens"
-              if grep -qF '每行图标数' "$OUT/settings.xml"; then pass "settings rows visible"; else fail "settings rows visible"; fi
+              if grep -qF '显示已冻结的应用' "$OUT/settings.xml"; then pass "settings rows visible"; else fail "settings rows visible"; fi
               shot settings
-              if tap_text "$OUT/settings.xml" '返回'; then
+              if tap_text "$OUT/settings.xml" '^返回$'; then
                 if wait_for_ui "$OUT/home2.xml" '长按管理|没有可显示的应用' 30; then pass "back returns home"; else fail "back returns home"; fi
               else
                 fail "tap settings back button"
@@ -299,20 +299,20 @@ jobs:
             fail "tap settings key"
           fi
 
-          if tap_text "$OUT/home2.xml" 'WXYZ'; then
+          if tap_text "$OUT/home2.xml" '^PQRS$'; then
             if wait_for_ui "$OUT/search.xml" '个匹配|没有匹配' 30; then
-              pass "T9 digit 9 filters list"
+              pass "T9 digit 7 filters list"
               shot search
-              if tap_text "$OUT/search.xml" '清空'; then
+              if tap_text "$OUT/search.xml" '^清空$'; then
                 if wait_for_ui "$OUT/home3.xml" '个应用|没有可显示的应用' 30; then pass "clear restores list"; else fail "clear restores list"; fi
               else
                 fail "tap clear key"
               fi
             else
-              fail "T9 digit 9 filters list"
+              fail "T9 digit 7 filters list"
             fi
           else
-            fail "tap digit 9 key"
+            fail "tap digit 7 key"
           fi
 
           sleep 3
