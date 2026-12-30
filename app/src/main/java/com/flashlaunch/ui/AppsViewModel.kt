@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
@@ -91,6 +93,9 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** In-flight scoring job, cancelled when a newer keystroke arrives. */
     private var searchJob: Job? = null
+
+    /** Serialises `pm disable/enable` so a tap never races a long-press toggle. */
+    private val freezeLock = Mutex()
 
     /** Serialised refresh: package broadcasts like to arrive in bursts. */
     private var refreshJob: Job? = null
@@ -509,29 +514,48 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     fun openApp(entry: AppEntry) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
-            if (entry.isFrozen) {
-                val unfrozen = withContext(Dispatchers.IO) { Privileged.unfreeze(entry.packageName) }
-                if (!unfrozen) {
-                    _state.update {
-                        it.copy(message = "解冻 ${entry.label} 需要 Root 或 Shizuku 授权")
+            // A long-press toggle flips the UI first and runs `pm` in the
+            // background. Wait for that command to land, and do our own
+            // unfreeze under the same lock, so the two `pm` calls can never
+            // race and launch a package that is still disabled.
+            val target: AppEntry? = freezeLock.withLock {
+                val fresh = loaded.firstOrNull { it.packageName == entry.packageName } ?: entry
+                if (fresh.isFrozen) {
+                    val unfrozen = withContext(Dispatchers.IO) {
+                        Privileged.unfreeze(fresh.packageName)
                     }
-                    return@launch
+                    if (!unfrozen) return@withLock null
+                    setFrozenLocally(fresh.packageName, frozen = false)
                 }
-                setFrozenLocally(entry.packageName, frozen = false)
-                // give PackageManager a beat to publish the enabled component
-                delay(250)
+                fresh
             }
-            val launched = startEntry(ctx, entry)
+            if (target == null) {
+                _state.update {
+                    it.copy(message = "解冻 ${entry.label} 需要 Root 或 Shizuku 授权")
+                }
+                return@launch
+            }
+            // `pm enable` can return a beat before the activity manager accepts
+            // the component, so retry briefly instead of failing right away.
+            val launched = launchWithRetry(ctx, target)
             if (launched) {
                 // usage stat drives the default ordering next time the panel opens
-                prefs.recordLaunch(entry.packageName)
+                prefs.recordLaunch(target.packageName)
                 usageVersion++
                 recompute()
                 _state.update { it.copy(lastLaunchedAt = System.currentTimeMillis()) }
             } else {
-                _state.update { it.copy(message = "无法打开 ${entry.label}") }
+                _state.update { it.copy(message = "无法打开 ${target.label}") }
             }
         }
+    }
+
+    private suspend fun launchWithRetry(ctx: Context, entry: AppEntry): Boolean {
+        repeat(LAUNCH_ATTEMPTS) { attempt ->
+            if (startEntry(ctx, entry)) return true
+            if (attempt < LAUNCH_ATTEMPTS - 1) delay(LAUNCH_RETRY_MS * (attempt + 1))
+        }
+        return false
     }
 
     fun setFrozen(entry: AppEntry, frozen: Boolean) {
@@ -540,29 +564,36 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         // broadcast (or the delayed refresh below) reconciles with reality.
         setFrozenLocally(entry.packageName, frozen)
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                if (frozen) {
-                    Privileged.freeze(entry.packageName)
+            var ok = false
+            freezeLock.withLock {
+                ok = withContext(Dispatchers.IO) {
+                    if (frozen) {
+                        Privileged.freeze(entry.packageName)
+                    } else {
+                        Privileged.unfreeze(entry.packageName)
+                    }
+                }
+                if (ok) {
+                    _state.update {
+                        it.copy(
+                            message = if (frozen) "已冻结 ${entry.label}" else "已解冻 ${entry.label}"
+                        )
+                    }
                 } else {
-                    Privileged.unfreeze(entry.packageName)
+                    // Roll back under the lock so an immediate tap reads reality.
+                    setFrozenLocally(entry.packageName, !frozen)
+                    _state.update {
+                        it.copy(
+                            message = if (frozen) {
+                                "冻结 ${entry.label} 需要 Root 或 Shizuku 授权"
+                            } else {
+                                "解冻 ${entry.label} 需要 Root 或 Shizuku 授权"
+                            }
+                        )
+                    }
                 }
             }
-            if (!ok) {
-                setFrozenLocally(entry.packageName, !frozen)
-                _state.update {
-                    it.copy(
-                        message = if (frozen) {
-                            "冻结 ${entry.label} 需要 Root 或 Shizuku 授权"
-                        } else {
-                            "解冻 ${entry.label} 需要 Root 或 Shizuku 授权"
-                        }
-                    )
-                }
-                return@launch
-            }
-            _state.update {
-                it.copy(message = if (frozen) "已冻结 ${entry.label}" else "已解冻 ${entry.label}")
-            }
+            if (!ok) return@launch
             delay(400)
             refresh(silent = true)
         }
@@ -754,5 +785,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val MAX_RESULTS = 200
         const val FRESH_SCAN_MS = 800L
+        const val LAUNCH_ATTEMPTS = 4
+        const val LAUNCH_RETRY_MS = 150L
     }
 }
