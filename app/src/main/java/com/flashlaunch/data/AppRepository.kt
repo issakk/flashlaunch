@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 
 /** Enumerates every app that has a launcher entry, including frozen/disabled ones. */
 class AppRepository(context: Context) {
@@ -33,9 +34,26 @@ class AppRepository(context: Context) {
             null
         } ?: return
 
+        // A package can expose several launcher components, and the disabled
+        // ones show up too because of MATCH_DISABLED_COMPONENTS. F-Droid puts
+        // its hidden "calculator" alias (enabled=false) before the real icon,
+        // so pick the first *enabled* launcher component per package and only
+        // fall back to a disabled one when the whole app is frozen.
+        val chosen = LinkedHashMap<String, ResolveInfo>(resolved.size)
         for (ri in resolved) {
             val ai = ri.activityInfo ?: continue
             val pkg = ai.packageName ?: continue
+            if (pkg in seen) continue
+            val existing = chosen[pkg]
+            if (existing == null) {
+                chosen[pkg] = ri
+            } else if (existing.activityInfo?.enabled != true && ai.enabled) {
+                chosen[pkg] = ri
+            }
+        }
+
+        for ((pkg, ri) in chosen) {
+            val ai = ri.activityInfo ?: continue
             if (!seen.add(pkg)) continue
 
             val label = try {

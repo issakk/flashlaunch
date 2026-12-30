@@ -42,6 +42,16 @@ object Matcher {
 
     fun score(entry: AppEntry, q: String): Int {
         if (q.isEmpty()) return NO_MATCH
+        val raw = scoreRaw(entry, q)
+        if ('1' !in q) return raw
+        // 1 is the keypad's hyphen key: T9 strings drop punctuation, so a query
+        // typed with hyphens ("3137643" for F-Droid) also matches without them.
+        val stripped = q.filter { it != '1' }
+        if (stripped.isEmpty()) return raw
+        return maxOf(raw, scoreRaw(entry, stripped))
+    }
+
+    private fun scoreRaw(entry: AppEntry, q: String): Int {
         // nothing can match a query longer than the longest haystack
         if (q.length > entry.maxLength) return NO_MATCH
         var best = NO_MATCH

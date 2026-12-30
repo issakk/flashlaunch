@@ -7,7 +7,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 应用列表 | 读取全部有启动入口的应用（含系统应用） |
+| 应用列表 | 读取全部有启动入口的应用（含系统应用）；同包多入口时取启用中的启动组件（不会把 F-Droid 隐藏的「计算器」别名当成应用） |
 | 多模搜索 | 中文直接匹配、全拼 `weixin`、首字母 `wx`、T9 数字 `93494`、子序列 `wxtb` → 微信淘宝 |
 | 半屏面板 | 启动即底部面板，上方留空可直接看到桌面；高度 35%~95% 可调，点空白处退出 |
 | 九宫格键盘 | 5 行：⚙ 设置 / ⌄ 收起 / ⌫ 退格 + 1-9（ABC…）+ ✕ 清空 / 0 / ➤ 打开，极淡底色，字号随键盘高度自适应 |
@@ -40,10 +40,13 @@
 ```
 微信         -> label=微信      pinyinFull=weixin  pinyinInitials=wx  t9Initials=99
 Google Maps  -> label=google maps pinyinFull=googlemaps pinyinInitials=gm
+F-Droid      -> label=f-droid     pinyinFull=fdroid      pinyinInitials=fd  t9Full=337643
 ```
 
 打分优先级：标签精确 > 标签前缀 > 首字母前缀 > 全拼前缀 > T9 前缀 > 包含 > 子序列。
 同级时标签更短者优先。
+应用名里的连字符在 T9 里忽略：F-Droid 可敲 `337643`，也可把 1 键当 `-` 照敲
+（`3137643`，查询里的 `1` 会在匹配时忽略）。
 
 拼音表来自 [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data)，
 由 `tools/gen_pinyin.py` 生成 57KB 的 `app/src/main/assets/pinyin.dat`
